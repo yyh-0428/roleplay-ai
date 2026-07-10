@@ -11,30 +11,24 @@ import { renderWorldBook } from './worldbook.js';
 
 const $ = s => document.querySelector(s);
 
-function createEmptyState() {
-  const div = document.createElement('div');
-  div.className = 'empty-state';
-  div.id = 'emptyState';
-  div.innerHTML = '<i class="fa fa-magic"></i><p>选择一个角色开始冒险</p><p class="sub">点击左上角选择角色，或创建你自己的角色</p>';
-  return div;
-}
-
 export function renderMessages() {
   const container = $('#messages');
+  if (!container) return;
   const conv = getCurrentConv();
 
-  const empty = $('#emptyState') || createEmptyState();
+  // Keep the empty-state element (defined in index.html) but remove all
+  // dynamically rendered children.
+  const empty = $('#emptyState');
   Array.from(container.children).forEach(child => {
     if (child !== empty) child.remove();
   });
 
   if (!conv || !conv.messages.length) {
-    empty.style.display = '';
-    if (!empty.parentElement) container.appendChild(empty);
+    if (empty) empty.style.display = '';
     return;
   }
 
-  empty.style.display = 'none';
+  if (empty) empty.style.display = 'none';
 
   if (conv.summary) {
     const summaryHtml = `<div class="msg summary-indicator">
@@ -54,15 +48,15 @@ export function renderMessages() {
     const char = state.characters.find(c => c.id === conv.charId);
     const name = isUser ? '你' : (m.name || char?.name || 'AI');
     const avatar = isUser ? '你' : (char?.avatar || '?');
-    return `<div class="msg ${isUser ? 'user' : 'ai'}">
+    return `<div class="msg ${isUser ? 'user' : 'ai'}" data-idx="${i}">
       <div class="msg-avatar" style="${isUser ? 'background:var(--primary);color:#fff' : 'background:var(--primary-soft);color:var(--primary)'}">${avatar}</div>
-      <div>
+      <div class="msg-content">
         <div class="msg-name">${name}</div>
         <div class="msg-bubble">
           <div class="markdown-content">${renderMarkdown(m.content)}</div>
           <div class="msg-actions">
-            <button class="msg-act" data-copy="${i}"><i class="fa fa-copy"></i></button>
-            <button class="msg-act" data-regen="${i}"><i class="fa fa-refresh"></i></button>
+            <button class="msg-act" data-copy="${i}" title="复制"><i class="fa fa-copy"></i></button>
+            <button class="msg-act" data-regen="${i}" title="重新生成"><i class="fa fa-refresh"></i></button>
           </div>
         </div>
       </div>

@@ -77,6 +77,13 @@ export async function sendMessage() {
   const text = input.value.trim();
   if (!text || state.streaming) return;
 
+  // Require a character to be selected — without one the system prompt is empty
+  // and the API would likely produce unrelated output.
+  if (!state.currentCharId) {
+    toast('请先选择角色', 'error');
+    return;
+  }
+
   let conv = getCurrentConv();
   if (!conv) {
     createConv();
@@ -119,6 +126,9 @@ export async function sendMessage() {
   $('#stopBtn').style.display = 'flex';
   showTyping();
 
+  // Declared outside try so the catch block can read partial content on abort/error.
+  let assistantMsg = '';
+
   try {
     state.abortController = new AbortController();
     const response = await fetch(`${state.settings.apiBase}/chat/completions`, {
@@ -145,7 +155,6 @@ export async function sendMessage() {
 
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
-    let assistantMsg = '';
     let buffer = '';
 
     while (true) {
@@ -182,14 +191,28 @@ export async function sendMessage() {
     }
 
   } catch (err) {
-    const streamingEl = $('#messages')?.querySelector('.streaming-msg');
-    if (streamingEl) streamingEl.remove();
+    // Flush any pending throttled render so the partial message is visible.
+    if (_streamRenderTimer) { clearTimeout(_streamRenderTimer); _streamRenderTimer = null; }
+    _streamRenderPending = false;
+    if (_streamRenderText) flushStreamingMessage();
 
     if (err.name === 'AbortError') {
+      // Preserve partial response so user can see what was generated before stop.
+      if (assistantMsg && assistantMsg.trim()) {
+        conv.messages.push({ role: 'assistant', content: assistantMsg, name: conv.charName });
+        const blockFound = parseStatusFromReply(assistantMsg);
+        state.needsStatusReminder = !blockFound;
+        saveState();
+      }
       toast('已停止生成');
+      renderMessages();
+      renderStatus();
     } else {
       toast(err.message, 'error');
-      conv.messages.pop();
+      // Keep the user's message in place so they can edit & retry — don't pop().
+      // Remove the streaming placeholder if any.
+      const streamingEl = $('#messages')?.querySelector('.streaming-msg');
+      if (streamingEl) streamingEl.remove();
       saveState();
       renderMessages();
     }
@@ -201,6 +224,9 @@ export async function sendMessage() {
     hideTyping();
     const cursor = $('#messages')?.querySelector('.streaming-cursor');
     if (cursor) cursor.classList.remove('streaming-cursor');
+    // Reset streaming render state
+    _streamRenderText = '';
+    _streamRenderPending = false;
   }
 }
 
@@ -227,8 +253,26 @@ function hideTyping() {
   if (el) el.remove();
 }
 
+// Throttled streaming render — avoid re-parsing markdown on every token, which
+// causes noticeable jank once the message grows past a few hundred chars.
+let _streamRenderPending = false;
+let _streamRenderText = '';
+let _streamRenderTimer = null;
+const STREAM_RENDER_INTERVAL_MS = 60;
+
 function updateStreamingMessage(text) {
+  _streamRenderText = text;
+  if (_streamRenderPending) return;
+  _streamRenderPending = true;
+  _streamRenderTimer = setTimeout(() => {
+    _streamRenderPending = false;
+    flushStreamingMessage();
+  }, STREAM_RENDER_INTERVAL_MS);
+}
+
+function flushStreamingMessage() {
   const container = $('#messages');
+  if (!container) return;
   let wrapper = container.querySelector('.streaming-msg');
   if (!wrapper) {
     hideTyping();
@@ -246,7 +290,12 @@ function updateStreamingMessage(text) {
     container.appendChild(wrapper);
   }
   const content = wrapper.querySelector('.markdown-content');
-  content.innerHTML = renderMarkdown(text);
+  content.innerHTML = renderMarkdown(_streamRenderText);
   content.classList.add('streaming-cursor');
-  container.scrollTop = container.scrollHeight;
+  // Auto-scroll only if user is already near the bottom (don't yank the view
+  // if they scrolled up to read earlier content).
+  const distFromBottom = container.scrollHeight - container.scrollTop - container.clientHeight;
+  if (distFromBottom < 120) {
+    container.scrollTop = container.scrollHeight;
+  }
 }

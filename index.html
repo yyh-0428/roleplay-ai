@@ -2,7 +2,11 @@
 <html lang="zh-CN">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-touch-fullscreen" content="yes">
 <title>幻境 · AI 角色扮演</title>
 <meta name="description" content="幻境 · AI 角色扮演 - 沉浸式AI角色扮演聊天应用，支持多角色、世界书、分层记忆、状态面板、对话摘要、多API支持">
 <meta name="keywords" content="AI,角色扮演,聊天,RP,幻境,世界书,记忆,沉浸式">
@@ -43,8 +47,9 @@
       <span class="sidebar-title">对话列表</span>
       <button class="sidebar-close" id="sidebarClose"><i class="fa fa-angle-left"></i></button>
     </div>
-    <div style="padding:0 8px 6px">
-      <input type="text" id="searchInput" placeholder="搜索对话内容..." style="width:100%;padding:6px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);font-size:.8rem;background:var(--surface);color:var(--ink);outline:none">
+    <div class="sidebar-search-wrap">
+      <i class="fa fa-search sidebar-search-icon"></i>
+      <input type="text" id="searchInput" class="sidebar-search" placeholder="搜索对话内容..." autocomplete="off">
     </div>
     <button class="new-chat-btn" id="newChatBtn"><i class="fa fa-plus"></i> 新建对话</button>
     <div class="conv-list" id="convList"></div>
@@ -58,54 +63,64 @@
   <!-- Main Chat -->
   <div class="main" id="mainArea">
     <div class="chat-header" id="chatHeader">
-      <button class="hamburger" id="sidebarToggle"><i class="fa fa-bars"></i></button>
+      <button class="hamburger" id="sidebarToggle" aria-label="对话列表"><i class="fa fa-bars"></i></button>
       <div class="chat-title-area" id="chatTitleArea">
         <div class="char-avatar-sm" id="charAvatarSm">?</div>
         <span class="chat-char-name" id="charNameDisplay">选择角色</span>
         <span class="chat-char-tag" id="charTagDisplay">未选择</span>
       </div>
       <div class="header-actions">
-        <button class="hdr-btn" id="charSelectBtn" title="选择角色"><i class="fa fa-user"></i></button>
-        <button class="hdr-btn" id="worldBookBtn" title="世界书"><i class="fa fa-book"></i></button>
-        <button class="hdr-btn" id="memoryBtn" title="全局记忆"><i class="fa fa-address-book-o"></i></button>
-        <button class="hdr-btn" id="summarizeBtn" title="总结对话"><i class="fa fa-compress"></i></button>
-        <button class="hdr-btn" id="promptPreviewBtn" title="查看系统提示词"><i class="fa fa-eye"></i></button>
-        <button class="hdr-btn hide-mobile" id="statusToggle" title="状态面板"><i class="fa fa-heartbeat"></i></button>
-        <button class="hdr-btn" id="themeBtn" title="切换主题"><i class="fa fa-moon-o"></i></button>
+        <button class="hdr-btn" id="charSelectBtn" title="选择角色" aria-label="选择角色"><i class="fa fa-user"></i></button>
+        <button class="hdr-btn hide-on-mobile" id="memoryBtn" title="全局记忆" aria-label="全局记忆"><i class="fa fa-address-book-o"></i></button>
+        <button class="hdr-btn hide-on-mobile" id="summarizeBtn" title="总结对话" aria-label="总结对话"><i class="fa fa-compress"></i></button>
+        <button class="hdr-btn hide-on-mobile" id="promptPreviewBtn" title="查看系统提示词" aria-label="查看系统提示词"><i class="fa fa-eye"></i></button>
+        <button class="hdr-btn" id="themeBtn" title="切换主题" aria-label="切换主题"><i class="fa fa-moon-o"></i></button>
+        <button class="hdr-btn" id="headerMenuBtn" title="更多" aria-label="更多操作" aria-haspopup="true" aria-expanded="false"><i class="fa fa-ellipsis-v"></i></button>
+      </div>
+      <!-- Header overflow menu (mobile + desktop) -->
+      <div class="header-menu" id="headerMenu" role="menu" aria-hidden="true">
+        <button class="header-menu-item" data-action="worldbook" role="menuitem"><i class="fa fa-book"></i> 世界书</button>
+        <button class="header-menu-item" data-action="memory" role="menuitem"><i class="fa fa-address-book-o"></i> 全局记忆</button>
+        <button class="header-menu-item" data-action="summarize" role="menuitem"><i class="fa fa-compress"></i> 总结对话</button>
+        <button class="header-menu-item" data-action="prompt" role="menuitem"><i class="fa fa-eye"></i> 系统提示词</button>
+        <button class="header-menu-item" data-action="status" role="menuitem"><i class="fa fa-heartbeat"></i> 状态面板</button>
+        <button class="header-menu-item" data-action="settings" role="menuitem"><i class="fa fa-cog"></i> 设置</button>
+        <button class="header-menu-item" data-action="export" role="menuitem"><i class="fa fa-download"></i> 导出</button>
+        <button class="header-menu-item" data-action="import" role="menuitem"><i class="fa fa-upload"></i> 导入</button>
       </div>
     </div>
 
     <div class="memory-panel" id="memoryPanel">
       <div class="memory-header">
         <span class="memory-label"><i class="fa fa-address-card-o"></i> 记忆</span>
-        <div style="display:flex;gap:4px">
+        <div class="memory-header-actions">
           <button class="memory-save-btn" id="extractMemoryBtn" title="从对话中提取记忆"><i class="fa fa-magic"></i></button>
           <button class="memory-save-btn" id="saveMemoryBtn">保存</button>
         </div>
       </div>
-      <div style="overflow-y:auto;flex:1">
+      <div class="memory-body">
         <!-- Global Memory -->
-        <div style="padding:6px 12px;font-size:.7rem;color:var(--ink-muted);font-weight:600;border-bottom:1px solid var(--border)">全局记忆 <span style="font-weight:400">(所有角色共享)</span></div>
+        <div class="memory-section-label">全局记忆 <span class="memory-section-sub">(所有角色共享)</span></div>
         <div class="memory-tier-tabs">
           <button class="memory-tier-tab active" data-tier="globalCore">核心记忆</button>
           <button class="memory-tier-tab" data-tier="globalNotes">临时笔记</button>
         </div>
-        <textarea class="memory-textarea" id="globalCoreMemoryInput" rows="3" placeholder="重要的、永久的信息..." style="min-height:60px"></textarea>
-        <textarea class="memory-textarea" id="globalNotesInput" rows="3" placeholder="临时笔记，可随时清理..." style="min-height:60px;display:none"></textarea>
-        <div id="globalNotesActions" style="display:none;padding:4px 12px;border-bottom:1px solid var(--border)">
+        <textarea class="memory-textarea" id="globalCoreMemoryInput" rows="3" placeholder="重要的、永久的信息..."></textarea>
+        <textarea class="memory-textarea" id="globalNotesInput" rows="3" placeholder="临时笔记，可随时清理..." style="display:none"></textarea>
+        <div id="globalNotesActions" class="memory-tier-actions" style="display:none">
           <button class="memory-tier-action" id="globalPromoteBtn" title="将笔记提升为核心记忆"><i class="fa fa-arrow-up"></i> 提升为核心</button>
           <button class="memory-tier-action" id="globalClearNotesBtn" title="清空临时笔记"><i class="fa fa-trash-o"></i> 清空</button>
         </div>
         <!-- Character Memory -->
         <div id="charMemorySection" style="display:none">
-          <div style="padding:6px 12px;font-size:.7rem;color:var(--primary);font-weight:600;border-bottom:1px solid var(--border);border-top:1px solid var(--border)"><i class="fa fa-user"></i> <span id="charMemoryLabel">角色记忆</span> <span style="font-weight:400;color:var(--ink-muted)">(仅此角色)</span></div>
+          <div class="memory-section-label memory-section-char"><i class="fa fa-user"></i> <span id="charMemoryLabel">角色记忆</span> <span class="memory-section-sub">(仅此角色)</span></div>
           <div class="memory-tier-tabs">
             <button class="memory-tier-tab active" data-tier="charCore">核心记忆</button>
             <button class="memory-tier-tab" data-tier="charNotes">临时笔记</button>
           </div>
-          <textarea class="memory-textarea" id="charCoreMemoryInput" rows="3" placeholder="这个角色的永久记忆..." style="min-height:60px"></textarea>
-          <textarea class="memory-textarea" id="charNotesInput" rows="3" placeholder="这个角色的临时笔记..." style="min-height:60px;display:none"></textarea>
-          <div id="charNotesActions" style="display:none;padding:4px 12px;border-bottom:1px solid var(--border)">
+          <textarea class="memory-textarea" id="charCoreMemoryInput" rows="3" placeholder="这个角色的永久记忆..."></textarea>
+          <textarea class="memory-textarea" id="charNotesInput" rows="3" placeholder="这个角色的临时笔记..." style="display:none"></textarea>
+          <div id="charNotesActions" class="memory-tier-actions" style="display:none">
             <button class="memory-tier-action" id="charPromoteBtn" title="将笔记提升为核心记忆"><i class="fa fa-arrow-up"></i> 提升为核心</button>
             <button class="memory-tier-action" id="charClearNotesBtn" title="清空临时笔记"><i class="fa fa-trash-o"></i> 清空</button>
           </div>
@@ -120,12 +135,12 @@
         <i class="fa fa-magic"></i>
         <p>选择一个角色开始冒险</p>
         <p class="sub">点击左上角选择角色，或创建你自己的角色</p>
-        <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;justify-content:center">
-          <button class="btn btn-secondary" id="emptySelectCharBtn" style="font-size:.75rem"><i class="fa fa-user"></i> 选择角色</button>
-          <button class="btn btn-secondary" id="emptyCreateCharBtn" style="font-size:.75rem"><i class="fa fa-plus"></i> 创建角色</button>
-          <button class="btn btn-secondary" id="emptySettingsBtn" style="font-size:.75rem"><i class="fa fa-cog"></i> 配置 API</button>
+        <div class="empty-state-actions">
+          <button class="btn btn-secondary" id="emptySelectCharBtn"><i class="fa fa-user"></i> 选择角色</button>
+          <button class="btn btn-secondary" id="emptyCreateCharBtn"><i class="fa fa-plus"></i> 创建角色</button>
+          <button class="btn btn-secondary" id="emptySettingsBtn"><i class="fa fa-cog"></i> 配置 API</button>
         </div>
-        <p class="sub" style="margin-top:12px;font-size:.68rem">快捷键: Ctrl+N 新建 · Ctrl+K 选角色 · Ctrl+/ 侧边栏 · Esc 关闭弹窗</p>
+        <p class="sub empty-state-shortcut">快捷键: Ctrl+N 新建 · Ctrl+K 选角色 · Ctrl+/ 侧边栏 · Esc 关闭弹窗</p>
       </div>
     </div>
 
@@ -164,6 +179,9 @@
   </aside>
 </div>
 
+<!-- Backdrop overlay for sidebar/status panels (mobile) -->
+<div class="backdrop" id="backdrop"></div>
+
 <!-- Bottom Nav (Mobile) -->
 <div class="bottom-nav" id="bottomNav">
   <div class="bottom-nav-inner">
@@ -171,11 +189,30 @@
     <button class="nav-item" data-panel="chars" id="navChars"><i class="fa fa-users"></i><span>角色</span></button>
     <button class="nav-item" data-panel="status" id="navStatus"><i class="fa fa-heartbeat"></i><span>状态</span></button>
     <button class="nav-item" data-panel="world" id="navWorld"><i class="fa fa-globe"></i><span>世界书</span></button>
+    <button class="nav-item" data-panel="more" id="navMore"><i class="fa fa-ellipsis-h"></i><span>更多</span></button>
   </div>
 </div>
 
-<!-- Scroll to top -->
-<button class="scroll-top-btn" id="scrollTopBtn"><i class="fa fa-arrow-up"></i></button>
+<!-- Mobile "more" sheet (slides up from bottom nav) -->
+<div class="sheet-overlay" id="moreSheetOverlay">
+  <div class="more-sheet" id="moreSheet" role="dialog" aria-label="更多操作">
+    <div class="more-sheet-handle"></div>
+    <div class="more-sheet-title">更多操作</div>
+    <div class="more-sheet-grid">
+      <button class="more-sheet-item" data-action="memory"><i class="fa fa-address-book-o"></i><span>记忆</span></button>
+      <button class="more-sheet-item" data-action="summarize"><i class="fa fa-compress"></i><span>总结对话</span></button>
+      <button class="more-sheet-item" data-action="prompt"><i class="fa fa-eye"></i><span>提示词</span></button>
+      <button class="more-sheet-item" data-action="theme"><i class="fa fa-moon-o"></i><span>主题</span></button>
+      <button class="more-sheet-item" data-action="settings"><i class="fa fa-cog"></i><span>设置</span></button>
+      <button class="more-sheet-item" data-action="export"><i class="fa fa-download"></i><span>导出</span></button>
+      <button class="more-sheet-item" data-action="import"><i class="fa fa-upload"></i><span>导入</span></button>
+      <button class="more-sheet-item" data-action="clear"><i class="fa fa-trash-o"></i><span>清空</span></button>
+    </div>
+  </div>
+</div>
+
+<!-- Scroll to bottom (auto-switches direction) -->
+<button class="scroll-top-btn" id="scrollTopBtn" aria-label="滚动"><i class="fa fa-arrow-down"></i></button>
 
 <!-- Character Select Modal -->
 <div class="modal-overlay" id="charSelectModal">
@@ -306,17 +343,17 @@
           <div class="setting-group-title"><i class="fa fa-key"></i> API 配置</div>
           <div class="setting-row">
             <span class="setting-label">配置方案</span>
-            <div style="display:flex;gap:6px;flex:1">
-              <select class="setting-input" id="setProfile" style="cursor:pointer;flex:1">
+            <div class="setting-input-group">
+              <select class="setting-input setting-input-flex" id="setProfile">
                 <option value="">当前配置</option>
               </select>
-              <button type="button" class="btn btn-secondary" id="saveProfileBtn" style="white-space:nowrap;font-size:.72rem;padding:5px 10px" title="保存为方案"><i class="fa fa-floppy-o"></i></button>
-              <button type="button" class="btn btn-secondary" id="deleteProfileBtn" style="white-space:nowrap;font-size:.72rem;padding:5px 10px" title="删除方案"><i class="fa fa-trash-o"></i></button>
+              <button type="button" class="btn btn-secondary btn-icon" id="saveProfileBtn" title="保存为方案"><i class="fa fa-floppy-o"></i></button>
+              <button type="button" class="btn btn-secondary btn-icon" id="deleteProfileBtn" title="删除方案"><i class="fa fa-trash-o"></i></button>
             </div>
           </div>
           <div class="setting-row">
             <span class="setting-label">模型厂商</span>
-            <select class="setting-input" id="setProvider" style="cursor:pointer">
+            <select class="setting-input" id="setProvider">
               <option value="deepseek">DeepSeek (免费500万Token)</option>
               <option value="openai">OpenAI</option>
               <option value="claude">Claude</option>
@@ -328,38 +365,38 @@
           </div>
           <div class="setting-row">
             <span class="setting-label">API Key</span>
-            <input type="password" class="setting-input" id="setApiKey" placeholder="sk-...">
+            <input type="password" class="setting-input" id="setApiKey" placeholder="sk-..." autocomplete="off">
           </div>
           <div class="setting-row" id="setApiBaseRow">
             <span class="setting-label">API 地址</span>
-            <input type="text" class="setting-input" id="setApiBase" placeholder="https://api.openai.com/v1">
+            <input type="text" class="setting-input" id="setApiBase" placeholder="https://api.openai.com/v1" autocomplete="off">
           </div>
           <div class="setting-row">
             <span class="setting-label">模型</span>
-            <div style="display:flex;gap:6px;flex:1">
-              <input type="text" class="setting-input" id="setModel" placeholder="gpt-4o" style="flex:1">
-              <button type="button" class="btn btn-secondary" id="fetchModelsBtn" style="white-space:nowrap;font-size:.72rem;padding:5px 10px"><i class="fa fa-refresh"></i> 获取</button>
+            <div class="setting-input-group">
+              <input type="text" class="setting-input setting-input-flex" id="setModel" placeholder="gpt-4o" autocomplete="off">
+              <button type="button" class="btn btn-secondary btn-icon" id="fetchModelsBtn"><i class="fa fa-refresh"></i></button>
             </div>
           </div>
-          <div id="modelListGroup" style="display:none;margin-top:6px">
-            <div style="font-size:.7rem;color:var(--ink-muted);margin-bottom:4px">可用模型：</div>
-            <div id="modelList" style="display:flex;flex-wrap:wrap;gap:4px;max-height:120px;overflow-y:auto"></div>
+          <div id="modelListGroup" class="model-list-group" style="display:none">
+            <div class="model-list-label">可用模型：</div>
+            <div id="modelList" class="model-list"></div>
           </div>
-          <div style="font-size:.68rem;color:var(--ink-muted);margin-top:4px" id="modelHint">选择厂商后可自动获取模型列表</div>
+          <div class="model-hint" id="modelHint">选择厂商后可自动获取模型列表</div>
         </div>
         <div class="setting-group">
           <div class="setting-group-title"><i class="fa fa-sliders"></i> 生成参数</div>
           <div class="setting-row">
             <span class="setting-label">Temperature</span>
-            <input type="number" class="setting-input" id="setTemp" min="0" max="2" step="0.1" value="0.9">
+            <input type="number" class="setting-input" id="setTemp" min="0" max="2" step="0.1" value="0.9" inputmode="decimal">
           </div>
           <div class="setting-row">
             <span class="setting-label">Max Tokens</span>
-            <input type="number" class="setting-input" id="setMaxTokens" min="64" max="8192" step="64" value="2048">
+            <input type="number" class="setting-input" id="setMaxTokens" min="64" max="8192" step="64" value="2048" inputmode="numeric">
           </div>
           <div class="setting-row">
             <span class="setting-label">Top P</span>
-            <input type="number" class="setting-input" id="setTopP" min="0" max="1" step="0.05" value="0.95">
+            <input type="number" class="setting-input" id="setTopP" min="0" max="1" step="0.05" value="0.95" inputmode="decimal">
           </div>
         </div>
         <div class="setting-group">
@@ -384,8 +421,8 @@
         </div>
         <div class="setting-group">
           <div class="setting-group-title"><i class="fa fa-database"></i> 数据</div>
-          <div class="setting-row">
-            <button class="btn btn-secondary" id="exportAllBtn"><i class="fa fa-download"></i> 导出全部数据</button>
+          <div class="setting-row setting-row-buttons">
+            <button class="btn btn-secondary" id="exportAllBtn"><i class="fa fa-download"></i> 导出全部</button>
             <button class="btn btn-secondary" id="importAllBtn"><i class="fa fa-upload"></i> 导入数据</button>
             <input type="file" id="importFileInput" accept=".json" style="display:none">
           </div>
@@ -400,13 +437,13 @@
 
 <!-- System Prompt Preview Modal -->
 <div class="modal-overlay" id="promptPreviewModal">
-  <div class="modal" style="max-width:650px">
+  <div class="modal modal-lg">
     <div class="modal-header">
       <h3><i class="fa fa-eye"></i> 系统提示词预览</h3>
       <button class="modal-close" id="promptPreviewClose"><i class="fa fa-times"></i></button>
     </div>
     <div class="modal-body">
-      <pre id="promptPreviewContent" style="white-space:pre-wrap;font-size:.78rem;line-height:1.6;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px;max-height:50vh;overflow-y:auto;color:var(--ink)"></pre>
+      <pre id="promptPreviewContent" class="prompt-preview"></pre>
     </div>
     <div class="modal-footer">
       <button class="btn btn-secondary" id="promptPreviewCopy"><i class="fa fa-copy"></i> 复制</button>

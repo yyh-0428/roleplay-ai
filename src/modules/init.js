@@ -20,21 +20,126 @@ import { renderProfileList, saveCurrentAsProfile, loadProfile, deleteProfile } f
 const $ = s => document.querySelector(s);
 const $$ = s => document.querySelectorAll(s);
 
+// Haptic feedback helper (no-op on unsupported devices)
+function haptic(pattern = 10) {
+  if (navigator.vibrate) {
+    try { navigator.vibrate(pattern); } catch (e) {}
+  }
+}
+
+// Show backdrop overlay (mobile only)
+function showBackdrop() {
+  const bd = $('#backdrop');
+  if (bd) bd.classList.add('show');
+}
+function hideBackdrop() {
+  const bd = $('#backdrop');
+  if (bd) bd.classList.remove('show');
+}
+
+// Open/close sidebar with backdrop + history support
+function openSidebar() {
+  $('#sidebar').classList.remove('collapsed');
+  showBackdrop();
+}
+function closeSidebar() {
+  $('#sidebar').classList.add('collapsed');
+  hideBackdrop();
+}
+
+// Open/close status panel with backdrop
+function openStatusPanel() {
+  $('#statusPanel').classList.remove('collapsed');
+  showBackdrop();
+  renderStatus();
+}
+function closeStatusPanel() {
+  $('#statusPanel').classList.add('collapsed');
+  hideBackdrop();
+}
+
+// Close any open overlay (sidebar/status/menu/sheet/modals)
+function closeAllOverlays() {
+  closeSidebar();
+  closeStatusPanel();
+  closeHeaderMenu();
+  closeMoreSheet();
+  $$('.modal-overlay.show').forEach(m => m.classList.remove('show'));
+  closeModal('worldBookModal');
+  closeModal('promptPreviewModal');
+  $('#memoryPanel')?.classList.remove('open');
+}
+
+// ===== Header overflow menu =====
+function toggleHeaderMenu() {
+  const menu = $('#headerMenu');
+  const btn = $('#headerMenuBtn');
+  if (!menu || !btn) return;
+  const isOpen = menu.classList.toggle('show');
+  btn.setAttribute('aria-expanded', String(isOpen));
+  menu.setAttribute('aria-hidden', String(!isOpen));
+  if (isOpen) haptic(8);
+}
+function closeHeaderMenu() {
+  const menu = $('#headerMenu');
+  const btn = $('#headerMenuBtn');
+  if (!menu || !btn) return;
+  menu.classList.remove('show');
+  btn.setAttribute('aria-expanded', 'false');
+  menu.setAttribute('aria-hidden', 'true');
+}
+
+// ===== Mobile "more" sheet =====
+function openMoreSheet() {
+  $('#moreSheetOverlay')?.classList.add('show');
+  haptic(8);
+}
+function closeMoreSheet() {
+  $('#moreSheetOverlay')?.classList.remove('show');
+}
+
 export async function init() {
   await loadState();
   applyTheme(state.settings.theme);
   renderAll();
   initMemory();
 
-  // Sidebar toggle
-  $('#sidebarToggle').addEventListener('click', () => $('#sidebar').classList.toggle('collapsed'));
-  $('#sidebarClose').addEventListener('click', () => $('#sidebar').classList.add('collapsed'));
+  // ===== Sidebar toggle =====
+  $('#sidebarToggle').addEventListener('click', () => {
+    haptic(8);
+    if ($('#sidebar').classList.contains('collapsed')) openSidebar();
+    else closeSidebar();
+  });
+  $('#sidebarClose').addEventListener('click', closeSidebar);
 
-  // Status panel toggle
-  $('#statusToggle').addEventListener('click', () => $('#statusPanel').classList.toggle('collapsed'));
-  $('#statusClose').addEventListener('click', () => $('#statusPanel').classList.add('collapsed'));
+  // ===== Status panel toggle =====
+  $('#statusToggle')?.addEventListener('click', () => {
+    haptic(8);
+    if ($('#statusPanel').classList.contains('collapsed')) openStatusPanel();
+    else closeStatusPanel();
+  });
+  $('#statusClose').addEventListener('click', closeStatusPanel);
 
-  // Summarize conversation button
+  // ===== Header overflow menu =====
+  $('#headerMenuBtn').addEventListener('click', e => {
+    e.stopPropagation();
+    toggleHeaderMenu();
+  });
+  $$('.header-menu-item').forEach(item => {
+    item.addEventListener('click', () => {
+      const action = item.dataset.action;
+      closeHeaderMenu();
+      handleHeaderAction(action);
+    });
+  });
+
+  // ===== Backdrop click closes overlays =====
+  $('#backdrop').addEventListener('click', () => {
+    closeSidebar();
+    closeStatusPanel();
+  });
+
+  // ===== Summarize conversation =====
   $('#summarizeBtn')?.addEventListener('click', async () => {
     const conv = getCurrentConv();
     if (!conv) { toast('请先选择一个对话', 'error'); return; }
@@ -43,53 +148,63 @@ export async function init() {
     renderMessages();
   });
 
-  // New chat
+  // ===== New chat =====
   $('#newChatBtn').addEventListener('click', () => {
+    haptic(10);
     if (!state.currentCharId) {
       openModal('charSelectModal');
       renderCharGrid();
     } else {
       createConv();
+      closeSidebar();
     }
   });
 
-  // Chat form
+  // ===== Chat form =====
   $('#chatForm').addEventListener('submit', e => { e.preventDefault(); sendMessage(); });
 
   // Textarea auto-resize
-  $('#messageInput').addEventListener('input', function () {
+  const messageInput = $('#messageInput');
+  messageInput.addEventListener('input', function () {
     this.style.height = 'auto';
-    this.style.height = Math.min(this.scrollHeight, 120) + 'px';
+    this.style.height = Math.min(this.scrollHeight, 140) + 'px';
   });
 
-  // Enter to send (Shift+Enter for newline)
-  $('#messageInput').addEventListener('keydown', e => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+  // Enter to send (Shift+Enter for newline) — desktop only
+  messageInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey && !isTouchDevice()) {
       e.preventDefault();
       sendMessage();
     }
   });
 
-  // Stop button
+  // ===== Stop button =====
   $('#stopBtn').addEventListener('click', () => {
+    haptic(15);
     if (state.abortController) state.abortController.abort();
   });
 
-  // Theme
-  $('#themeBtn').addEventListener('click', cycleTheme);
+  // ===== Theme =====
+  $('#themeBtn').addEventListener('click', () => { haptic(8); cycleTheme(); });
 
-  // Character select
+  // ===== Character select =====
   $('#charSelectBtn').addEventListener('click', () => { renderCharGrid(); openModal('charSelectModal'); });
   $('#charSelectClose').addEventListener('click', () => closeModal('charSelectModal'));
 
-  // Character editor
+  // Click chat title area also opens char select
+  $('#chatTitleArea').addEventListener('click', () => {
+    renderCharGrid();
+    openModal('charSelectModal');
+  });
+
+  // ===== Character editor =====
   $('#charEditorClose').addEventListener('click', () => closeModal('charEditorModal'));
   $('#ceCancel').addEventListener('click', () => closeModal('charEditorModal'));
   $('#ceSave').addEventListener('click', saveChar);
   $('#ceDelete').addEventListener('click', deleteChar);
 
-  // World book
-  $('#worldBookBtn').addEventListener('click', () => { renderWorldBook(); openModal('worldBookModal'); });
+  // ===== World book =====
+  $('#worldBookBtn')?.addEventListener('click', () => { renderWorldBook(); openModal('worldBookModal'); });
   $('#wbClose').addEventListener('click', () => closeModal('worldBookModal'));
   $('#wbAddBtn').addEventListener('click', () => openWbEditor());
 
@@ -99,31 +214,15 @@ export async function init() {
   $('#wbeSave').addEventListener('click', saveWbEntry);
   $('#wbeDelete').addEventListener('click', deleteWbEntry);
 
-  // Settings
-  $('#settingsBtn').addEventListener('click', () => {
-    const provider = state.settings.provider || 'deepseek';
-    $('#setProvider').value = provider;
-    $('#setApiKey').value = state.settings.apiKey;
-    $('#setApiBase').value = state.settings.apiBase;
-    $('#setModel').value = state.settings.model;
-    $('#setTemp').value = state.settings.temperature;
-    $('#setMaxTokens').value = state.settings.maxTokens;
-    $('#setTopP').value = state.settings.topP;
-    $('#setTheme').value = state.settings.theme;
-    $('#setFontSize').value = state.settings.fontSize;
-    const p = PROVIDERS[provider];
-    if ($('#setApiBaseRow')) $('#setApiBaseRow').style.display = provider === 'custom' ? '' : 'none';
-    if ($('#modelHint')) $('#modelHint').textContent = p?.hint || '';
-    renderProfileList();
-    openModal('settingsModal');
-  });
+  // ===== Settings =====
+  $('#settingsBtn').addEventListener('click', openSettingsModal);
   $('#settingsClose').addEventListener('click', () => closeModal('settingsModal'));
 
   // Provider change
   $('#setProvider').addEventListener('change', function () {
     const provider = this.value;
     const p = PROVIDERS[provider];
-    if ($('#setApiBaseRow')) $('#setApiBaseRow').style.display = provider === 'custom' ? '' : 'none';
+    if ($('#setApiBaseRow')) $('#setApiBaseRow').style.display = (provider === 'custom' || provider === 'ollama') ? '' : 'none';
     if ($('#modelHint')) $('#modelHint').textContent = p?.hint || '';
     if ($('#setApiKey')) $('#setApiKey').placeholder = provider === 'ollama' ? '无需 API Key' : 'sk-...';
     if ($('#modelListGroup')) $('#modelListGroup').style.display = 'none';
@@ -166,7 +265,7 @@ export async function init() {
       if (p.models) renderModelList(p.models, state.settings.model);
     } finally {
       btn.disabled = false;
-      btn.innerHTML = '<i class="fa fa-refresh"></i> 获取';
+      btn.innerHTML = '<i class="fa fa-refresh"></i>';
     }
   });
 
@@ -195,12 +294,14 @@ export async function init() {
 
   // Narrative / OOC mode
   $('#narrativeBtn').addEventListener('click', function () {
+    haptic(8);
     state.settings.narrativeMode = !state.settings.narrativeMode;
     this.classList.toggle('active', state.settings.narrativeMode);
     saveState();
     toast(state.settings.narrativeMode ? '叙事模式已开启' : '叙事模式已关闭');
   });
   $('#oocBtn').addEventListener('click', function () {
+    haptic(8);
     state.settings.oocMode = !state.settings.oocMode;
     this.classList.toggle('active', state.settings.oocMode);
     saveState();
@@ -233,25 +334,58 @@ export async function init() {
     searchTimeout = setTimeout(() => renderConvList(e.target.value.trim()), 200);
   });
 
-  // Bottom nav
+  // ===== Bottom nav =====
   $$('.nav-item').forEach(btn => {
     btn.addEventListener('click', () => {
-      $$('.nav-item').forEach(b => b.classList.remove('active'));
-      btn.classList.add('active');
+      haptic(10);
       const panel = btn.dataset.panel;
+      // Active state handling: clicking the active panel again closes its overlay
+      if (panel === 'chat') {
+        $$('.nav-item').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        closeStatusPanel();
+        closeSidebar();
+        return;
+      }
       if (panel === 'status') {
-        $('#statusPanel').classList.remove('collapsed');
-        renderStatus();
-      } else if (panel === 'chars') {
+        const isOpen = !$('#statusPanel').classList.contains('collapsed');
+        if (isOpen) {
+          closeStatusPanel();
+          setActiveNav('chat');
+        } else {
+          $$('.nav-item').forEach(b => b.classList.remove('active'));
+          btn.classList.add('active');
+          openStatusPanel();
+        }
+        return;
+      }
+      if (panel === 'chars') {
         renderCharGrid();
         openModal('charSelectModal');
-      } else if (panel === 'world') {
+        return;
+      }
+      if (panel === 'world') {
         renderWorldBook();
         openModal('worldBookModal');
-      } else {
-        $('#statusPanel').classList.add('collapsed');
+        return;
+      }
+      if (panel === 'more') {
+        openMoreSheet();
+        return;
       }
     });
+  });
+
+  // More sheet item actions
+  $$('.more-sheet-item').forEach(item => {
+    item.addEventListener('click', () => {
+      const action = item.dataset.action;
+      closeMoreSheet();
+      handleHeaderAction(action);
+    });
+  });
+  $('#moreSheetOverlay')?.addEventListener('click', e => {
+    if (e.target.id === 'moreSheetOverlay') closeMoreSheet();
   });
 
   // Close modals on overlay click
@@ -264,7 +398,7 @@ export async function init() {
     if (e.target.id === 'worldBookModal') closeModal('worldBookModal');
   });
 
-  // Settings export/import
+  // Settings export/import (in settings modal)
   $('#exportAllBtn').addEventListener('click', exportConversations);
   $('#importAllBtn').addEventListener('click', () => $('#importFileInput').click());
   $('#importFileInput').addEventListener('change', e => {
@@ -286,8 +420,8 @@ export async function init() {
   if (state.settings.narrativeMode) $('#narrativeBtn').classList.add('active');
   if (state.settings.oocMode) $('#oocBtn').classList.add('active');
 
-  // System prompt preview
-  $('#promptPreviewBtn').addEventListener('click', () => {
+  // ===== System prompt preview =====
+  $('#promptPreviewBtn')?.addEventListener('click', () => {
     const conv = getCurrentConv();
     const prompt = buildSystemPrompt(conv);
     $('#promptPreviewContent').textContent = prompt || '（未选择角色，无系统提示词）';
@@ -300,36 +434,89 @@ export async function init() {
     toast('已复制系统提示词');
   });
 
-  // Empty state buttons
+  // ===== Empty state buttons =====
   $('#emptySelectCharBtn')?.addEventListener('click', () => { renderCharGrid(); openModal('charSelectModal'); });
   $('#emptyCreateCharBtn')?.addEventListener('click', () => openCharEditor());
-  $('#emptySettingsBtn')?.addEventListener('click', () => $('#settingsBtn').click());
+  $('#emptySettingsBtn')?.addEventListener('click', openSettingsModal);
 
-  // Scroll to top button
+  // ===== Scroll button (auto-switches between top/bottom) =====
   const messagesContainer = $('#messages');
   const scrollTopBtn = $('#scrollTopBtn');
   if (messagesContainer && scrollTopBtn) {
-    messagesContainer.addEventListener('scroll', () => {
-      if (messagesContainer.scrollTop > 300) {
+    let nearBottom = true;
+    const updateBtn = () => {
+      const el = messagesContainer;
+      const distanceToBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+      const distanceToTop = el.scrollTop;
+      nearBottom = distanceToBottom < 80;
+      // Show button if there is something to scroll to in either direction
+      if (distanceToTop > 300 || distanceToBottom > 300) {
         scrollTopBtn.classList.add('show');
+        // Arrow points to top if we're near the bottom, otherwise points down
+        scrollTopBtn.innerHTML = nearBottom
+          ? '<i class="fa fa-arrow-up"></i>'
+          : '<i class="fa fa-arrow-down"></i>';
       } else {
         scrollTopBtn.classList.remove('show');
       }
-    });
+    };
+    messagesContainer.addEventListener('scroll', updateBtn, { passive: true });
     scrollTopBtn.addEventListener('click', () => {
-      messagesContainer.scrollTo({ top: 0, behavior: 'smooth' });
+      haptic(8);
+      if (nearBottom) {
+        messagesContainer.scrollTo({ top: 0, behavior: 'smooth' });
+      } else {
+        messagesContainer.scrollTo({ top: messagesContainer.scrollHeight, behavior: 'smooth' });
+      }
     });
+    // Initial state
+    setTimeout(updateBtn, 100);
   }
 
-  // Voice input (Web Speech API)
+  // ===== Voice input (Web Speech API) =====
   initVoiceInput();
 
-  // Keyboard shortcuts
+  // ===== VisualViewport: keep input visible when soft keyboard opens (iOS Safari) =====
+  if (window.visualViewport) {
+    const vv = window.visualViewport;
+    const onResize = () => {
+      document.documentElement.style.setProperty('--vv-height', vv.height + 'px');
+      // If textarea is focused, scroll into view
+      const active = document.activeElement;
+      if (active && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT')) {
+        active.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      }
+    };
+    vv.addEventListener('resize', onResize);
+    vv.addEventListener('scroll', onResize);
+  }
+
+  // ===== History API: back button closes overlays on mobile =====
+  // Push an initial state so we have something to pop back to
+  if (history.state === null) {
+    history.replaceState({ initial: true }, '');
+  }
+  window.addEventListener('popstate', e => {
+    // If any overlay is open, close it and intercept the back
+    if (anyOverlayOpen()) {
+      closeAllOverlays();
+      // Re-push so we stay on the page
+      history.pushState({ initial: true }, '');
+      return;
+    }
+    // Otherwise, allow normal back navigation
+  });
+
+  // ===== Keyboard shortcuts (desktop) =====
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') {
-      $$('.modal-overlay.show').forEach(m => m.classList.remove('show'));
-      closeModal('worldBookModal');
-      closeModal('promptPreviewModal');
+      // Closest first: header menu, more sheet, modals
+      if ($('#headerMenu')?.classList.contains('show')) { closeHeaderMenu(); return; }
+      if ($('#moreSheetOverlay')?.classList.contains('show')) { closeMoreSheet(); return; }
+      if ($('#memoryPanel')?.classList.contains('open')) { $('#memoryPanel').classList.remove('open'); return; }
+      if (anyModalOpen()) { $$('.modal-overlay.show').forEach(m => m.classList.remove('show')); closeModal('worldBookModal'); closeModal('promptPreviewModal'); return; }
+      if (!$('#sidebar').classList.contains('collapsed')) { closeSidebar(); return; }
+      if (!$('#statusPanel').classList.contains('collapsed')) { closeStatusPanel(); return; }
     }
     if ((e.ctrlKey || e.metaKey) && e.key === 'n') {
       e.preventDefault();
@@ -347,14 +534,102 @@ export async function init() {
     }
     if ((e.ctrlKey || e.metaKey) && e.key === '/') {
       e.preventDefault();
-      $('#sidebar').classList.toggle('collapsed');
+      if ($('#sidebar').classList.contains('collapsed')) openSidebar();
+      else closeSidebar();
     }
   });
 
-  // Register Service Worker
+  // Close header menu on outside click
+  document.addEventListener('click', e => {
+    if (!$('#headerMenu')?.classList.contains('show')) return;
+    if (!e.target.closest('#headerMenu') && !e.target.closest('#headerMenuBtn')) {
+      closeHeaderMenu();
+    }
+  });
+
+  // ===== Register Service Worker =====
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
   }
+}
+
+// Helper: settings modal opener (extracted so it can be triggered from multiple places)
+function openSettingsModal() {
+  const provider = state.settings.provider || 'deepseek';
+  $('#setProvider').value = provider;
+  $('#setApiKey').value = state.settings.apiKey;
+  $('#setApiBase').value = state.settings.apiBase;
+  $('#setModel').value = state.settings.model;
+  $('#setTemp').value = state.settings.temperature;
+  $('#setMaxTokens').value = state.settings.maxTokens;
+  $('#setTopP').value = state.settings.topP;
+  $('#setTheme').value = state.settings.theme;
+  $('#setFontSize').value = state.settings.fontSize;
+  const p = PROVIDERS[provider];
+  if ($('#setApiBaseRow')) $('#setApiBaseRow').style.display = (provider === 'custom' || provider === 'ollama') ? '' : 'none';
+  if ($('#modelHint')) $('#modelHint').textContent = p?.hint || '';
+  renderProfileList();
+  openModal('settingsModal');
+}
+
+// Centralized action handler for header menu + more sheet
+function handleHeaderAction(action) {
+  switch (action) {
+    case 'worldbook':
+      renderWorldBook();
+      openModal('worldBookModal');
+      break;
+    case 'memory':
+      $('#memoryPanel')?.classList.toggle('open');
+      break;
+    case 'summarize':
+      $('#summarizeBtn')?.click();
+      break;
+    case 'prompt':
+      $('#promptPreviewBtn')?.click();
+      break;
+    case 'status':
+      if ($('#statusPanel').classList.contains('collapsed')) openStatusPanel();
+      else closeStatusPanel();
+      break;
+    case 'theme':
+      cycleTheme();
+      break;
+    case 'settings':
+      openSettingsModal();
+      break;
+    case 'export':
+      exportConversations();
+      break;
+    case 'import':
+      $('#importFileInput').click();
+      break;
+    case 'clear':
+      $('#clearChatBtn').click();
+      break;
+  }
+}
+
+function setActiveNav(panel) {
+  $$('.nav-item').forEach(b => b.classList.toggle('active', b.dataset.panel === panel));
+}
+
+function anyOverlayOpen() {
+  if (!$('#sidebar').classList.contains('collapsed')) return true;
+  if (!$('#statusPanel').classList.contains('collapsed')) return true;
+  if ($('#headerMenu')?.classList.contains('show')) return true;
+  if ($('#moreSheetOverlay')?.classList.contains('show')) return true;
+  if ($('#memoryPanel')?.classList.contains('open')) return true;
+  if (anyModalOpen()) return true;
+  return false;
+}
+
+function anyModalOpen() {
+  return !!document.querySelector('.modal-overlay.show') || $('#worldBookModal').classList.contains('show');
+}
+
+function isTouchDevice() {
+  return 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 }
 
 function initVoiceInput() {
@@ -374,6 +649,7 @@ function initVoiceInput() {
   let isRecording = false;
 
   voiceBtn.addEventListener('click', () => {
+    haptic(10);
     if (isRecording) {
       recognition.stop();
       return;
@@ -395,7 +671,7 @@ function initVoiceInput() {
     }
     input.value = transcript;
     input.style.height = 'auto';
-    input.style.height = Math.min(input.scrollHeight, 120) + 'px';
+    input.style.height = Math.min(input.scrollHeight, 140) + 'px';
   };
 
   recognition.onend = () => {
