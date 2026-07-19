@@ -123,20 +123,41 @@ export function initMemory() {
       const data = await resp.json();
       const extracted = data.choices?.[0]?.message?.content?.trim();
       if (extracted) {
-        const existing = state.globalNotes || '';
-        state.globalNotes = existing ? existing + '\n' + extracted : extracted;
-        state.globalMemory = [state.globalCoreMemory, state.globalNotes].filter(Boolean).join('\n');
-        const gni = $('#globalNotesInput');
-        if (gni) gni.value = state.globalNotes;
         if (state.currentCharId) {
           const charExisting = state.characterNotes[state.currentCharId] || '';
           state.characterNotes[state.currentCharId] = charExisting ? charExisting + '\n' + extracted : extracted;
           state.characterMemories[state.currentCharId] = [state.characterCoreMemories[state.currentCharId], state.characterNotes[state.currentCharId]].filter(Boolean).join('\n');
+          const cci = $('#charCoreMemoryInput');
           const cni = $('#charNotesInput');
-          if (cni) cni.value = state.characterNotes[state.currentCharId];
+          const charSection = $('#charMemorySection');
+          if (cni && charSection?.style.display !== 'none') {
+            cni.value = state.characterNotes[state.currentCharId];
+            cci.style.display = 'none';
+            cni.style.display = '';
+            $('#charNotesActions').style.display = '';
+            charSection.querySelectorAll('.memory-tier-tab').forEach(t => t.classList.remove('active'));
+            charSection.querySelector('[data-tier="charNotes"]').classList.add('active');
+          }
+          toast('记忆已提取到角色临时笔记');
+        } else {
+          const existing = state.globalNotes || '';
+          state.globalNotes = existing ? existing + '\n' + extracted : extracted;
+          state.globalMemory = [state.globalCoreMemory, state.globalNotes].filter(Boolean).join('\n');
+          const gci = $('#globalCoreMemoryInput');
+          const gni = $('#globalNotesInput');
+          if (gni) {
+            gni.value = state.globalNotes;
+            gci.style.display = 'none';
+            gni.style.display = '';
+            $('#globalNotesActions').style.display = '';
+            document.querySelectorAll('.memory-tier-tab').forEach(t => {
+              if (t.dataset.tier === 'globalNotes') t.classList.add('active');
+              else if (t.dataset.tier === 'globalCore') t.classList.remove('active');
+            });
+          }
+          toast('记忆已提取到全局临时笔记');
         }
         saveState();
-        toast('记忆已提取到临时笔记');
       }
     } catch (e) { toast('提取失败: ' + e.message, 'error'); }
   });

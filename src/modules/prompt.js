@@ -79,9 +79,14 @@ export function buildSystemPrompt(conv) {
 }
 
 export function buildWorldBookInjection(userMessage) {
+  const normalizedMsg = userMessage.toLowerCase().replace(/\s+/g, '');
   const matched = state.worldBook.filter(entry => {
     if (entry.always || !entry.keywords.length) return false;
-    return entry.keywords.some(kw => userMessage.includes(kw));
+    return entry.keywords.some(kw => {
+      const k = kw.trim().toLowerCase().replace(/\s+/g, '');
+      if (!k) return false;
+      return normalizedMsg.includes(k) || userMessage.includes(kw.trim());
+    });
   });
   if (!matched.length) return '';
   return '\n\n【相关世界知识】\n' + matched.map(e => `${e.name}：${e.content}`).join('\n');

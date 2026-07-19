@@ -5,13 +5,16 @@ import { toast } from './toast.js';
 import { buildSystemPrompt, buildWorldBookInjection } from './prompt.js';
 import { renderMessages } from './render.js';
 import { renderStatus } from './status.js';
-import { getCurrentConv, createConv } from './conversations.js';
+import { getCurrentConv, createConv, saveCurrentDraft } from './conversations.js';
 import { summarizeConversation, SUMMARY_THRESHOLD } from './summary.js';
-import { renderMarkdown } from './markdown.js';
+import { renderMarkdown, stripStatusBlock } from './markdown.js';
 
 const $ = s => document.querySelector(s);
 
+let _autoScroll = true;
+
 export function parseStatusFromReply(text) {
+  if (!text) return false;
   const regex = /```(?:python)?\s*\n([\s\S]*?)```/g;
   let match;
   let blockFound = false;
@@ -37,10 +40,12 @@ export function parseStatusFromReply(text) {
         if (!items) continue;
         const item = items.find(i => i.label === key);
         if (item) {
-          if (item.type === 'bar' && val.includes('/')) {
-            const [v, m] = val.split('/');
-            item.value = parseInt(v) || item.value;
-            item.max = parseInt(m) || item.max;
+          if (item.type === 'bar' && /^\s*\d+\s*\/\s*\d+\s*$/.test(val)) {
+            const parts = val.split('/');
+            item.value = parseInt(parts[0]) || item.value;
+            item.max = parseInt(parts[1]) || item.max;
+          } else if (item.type === 'bar' && /^\s*\d+\s*$/.test(val)) {
+            item.value = Math.min(item.max || 100, parseInt(val) || item.value);
           } else {
             item.value = val;
           }
@@ -50,21 +55,24 @@ export function parseStatusFromReply(text) {
       }
 
       if (!found) {
-        const isBar = val.includes('/') && /^\d+\/\d+$/.test(val);
+        const isBar = /^\d+\s*\/\s*\d+$/.test(val.trim());
         const newItem = {
           id: 'auto_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
           label: key,
-          value: isBar ? parseInt(val.split('/')[0]) || 0 : val,
           color: '#' + Math.floor(Math.random() * 16777215).toString(16).padStart(6, '0')
         };
         if (isBar) {
-          newItem.max = parseInt(val.split('/')[1]) || 100;
+          const parts = val.split('/');
+          newItem.value = parseInt(parts[0]) || 0;
+          newItem.max = parseInt(parts[1]) || 100;
           newItem.type = 'bar';
+        } else {
+          newItem.value = val;
         }
         let targetSec = 'custom';
-        if (['时间', '地点', '场景', '天气', '主角情绪'].includes(key)) targetSec = 'world';
-        else if (key.includes('好感') || key.includes('欲望') || /（/.test(key)) targetSec = 'character';
-        else if (['穿着', '发型', '配饰', '主角穿着'].includes(key)) targetSec = 'inventory';
+        if (['时间', '地点', '场景', '天气', '主角情绪', '月相'].includes(key)) targetSec = 'world';
+        else if (key.includes('好感') || key.includes('欲望') || key.includes('信任') || key.includes('警戒') || key.includes('心情') || key.includes('状态') || key.includes('醉意') || key.includes('命运值') || /（/.test(key)) targetSec = 'character';
+        else if (['穿着', '发型', '配饰', '武器', '主角穿着'].includes(key)) targetSec = 'inventory';
         getStatusData()[targetSec].push(newItem);
       }
     }
@@ -72,10 +80,47 @@ export function parseStatusFromReply(text) {
   return blockFound;
 }
 
+function isNearBottom(container, threshold = 100) {
+  return container.scrollHeight - container.scrollTop - container.clientHeight < threshold;
+}
+
+export function setupScrollHandler() {
+  const container = $('#messages');
+  if (!container) return;
+  container.addEventListener('scroll', () => {
+    _autoScroll = isNearBottom(container, 150);
+    const scrollTopBtn = $('#scrollTopBtn');
+    if (scrollTopBtn) {
+      scrollTopBtn.classList.toggle('show', container.scrollTop > 300);
+    }
+  });
+}
+
+function scrollToBottom(force = false) {
+  const container = $('#messages');
+  if (!container) return;
+  if (force || _autoScroll) {
+    requestAnimationFrame(() => {
+      container.scrollTop = container.scrollHeight;
+    });
+  }
+}
+
 export async function sendMessage() {
   const input = $('#messageInput');
   const text = input.value.trim();
   if (!text || state.streaming) return;
+
+  if (!state.settings.apiKey && state.settings.provider !== 'ollama') {
+    toast('请先在设置中配置 API Key', 'error');
+    $('#settingsBtn').click();
+    return;
+  }
+  if (!state.settings.apiBase) {
+    toast('请先配置 API 地址', 'error');
+    $('#settingsBtn').click();
+    return;
+  }
 
   let conv = getCurrentConv();
   if (!conv) {
@@ -89,9 +134,17 @@ export async function sendMessage() {
     finalText = `(OOC: ${text})`;
   }
 
-  conv.messages.push({ role: 'user', content: finalText });
+  const editIdx = _editIdx;
+  _editIdx = null;
+  if (editIdx !== null && editIdx >= 0 && editIdx < conv.messages.length) {
+    conv.messages = conv.messages.slice(0, editIdx);
+  }
+  conv.messages.push({ role: 'user', content: finalText, timestamp: Date.now() });
+
   input.value = '';
   input.style.height = 'auto';
+  saveCurrentDraft('');
+  _autoScroll = true;
   renderMessages();
   saveState();
 
@@ -105,9 +158,9 @@ export async function sendMessage() {
     messages.push({ role: 'system', content: `【之前对话摘要】\n${conv.summary}` });
   }
 
-  const history = conv.messages.slice(-20);
+  const history = conv.messages.slice(-30);
   history.forEach(m => {
-    messages.push({ role: m.role, content: m.content });
+    messages.push({ role: m.role, content: stripStatusBlock(m.content).clean });
   });
 
   if (state.settings.narrativeMode) {
@@ -118,6 +171,12 @@ export async function sendMessage() {
   $('#sendBtn').style.display = 'none';
   $('#stopBtn').style.display = 'flex';
   showTyping();
+  _autoScroll = true;
+  scrollToBottom(true);
+
+  let assistantMsg = '';
+  let aborted = false;
+  let hadError = false;
 
   try {
     state.abortController = new AbortController();
@@ -139,13 +198,16 @@ export async function sendMessage() {
     });
 
     if (!response.ok) {
-      const err = await response.text();
-      throw new Error(`API 错误 (${response.status}): ${err}`);
+      let errMsg = `API 错误 (${response.status})`;
+      try {
+        const errData = await response.json();
+        errMsg = errData.error?.message || errData.message || errMsg;
+      } catch (e) {}
+      throw new Error(errMsg);
     }
 
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
-    let assistantMsg = '';
     let buffer = '';
 
     while (true) {
@@ -170,28 +232,17 @@ export async function sendMessage() {
       }
     }
 
-    conv.messages.push({ role: 'assistant', content: assistantMsg, name: conv.charName });
-    const blockFound = parseStatusFromReply(assistantMsg);
-    state.needsStatusReminder = !blockFound;
-    saveState();
-    renderMessages();
-    renderStatus();
-
-    if (conv.messages.length >= SUMMARY_THRESHOLD) {
-      summarizeConversation(conv);
-    }
-
   } catch (err) {
-    const streamingEl = $('#messages')?.querySelector('.streaming-msg');
-    if (streamingEl) streamingEl.remove();
-
     if (err.name === 'AbortError') {
-      toast('已停止生成');
+      aborted = true;
     } else {
+      hadError = true;
       toast(err.message, 'error');
-      conv.messages.pop();
-      saveState();
-      renderMessages();
+      if (!assistantMsg.trim()) {
+        conv.messages.pop();
+        saveState();
+        renderMessages();
+      }
     }
   } finally {
     state.streaming = false;
@@ -199,9 +250,102 @@ export async function sendMessage() {
     $('#sendBtn').style.display = '';
     $('#stopBtn').style.display = 'none';
     hideTyping();
-    const cursor = $('#messages')?.querySelector('.streaming-cursor');
-    if (cursor) cursor.classList.remove('streaming-cursor');
+
+    if (assistantMsg.trim()) {
+      let content = assistantMsg;
+      if (aborted) content += '\n\n[已停止生成]';
+      else if (hadError) content += '\n\n[连接中断，部分内容可能不完整]';
+      conv.messages.push({ role: 'assistant', content, name: conv.charName, timestamp: Date.now() });
+      const { status } = stripStatusBlock(assistantMsg);
+      const blockFound = !!status || parseStatusFromReply(assistantMsg);
+      state.needsStatusReminder = !blockFound;
+      saveState();
+      renderMessages();
+      renderStatus();
+      scrollToBottom(true);
+
+      if (!aborted && conv.messages.length >= SUMMARY_THRESHOLD) {
+        summarizeConversation(conv).then(() => {
+          renderMessages();
+        });
+      }
+    } else {
+      const streamingEl = $('#messages')?.querySelector('.streaming-msg');
+      if (streamingEl) streamingEl.remove();
+    }
   }
+}
+
+let _editIdx = null;
+
+export function isEditing() {
+  return _editIdx !== null;
+}
+
+export function cancelEdit() {
+  if (_editIdx === null) return false;
+  _editIdx = null;
+  const input = $('#messageInput');
+  if (input) {
+    input.value = '';
+    input.style.height = 'auto';
+    saveCurrentDraft('');
+  }
+  toast('已取消编辑');
+  return true;
+}
+
+export function editMessage(idx) {
+  const conv = getCurrentConv();
+  if (!conv || idx < 0 || idx >= conv.messages.length) return;
+  const msg = conv.messages[idx];
+  if (msg.role !== 'user') return;
+  const input = $('#messageInput');
+  input.value = stripStatusBlock(msg.content).clean.replace(/^\(OOC: /, '').replace(/\)$/, '');
+  input.focus();
+  input.style.height = 'auto';
+  input.style.height = Math.min(input.scrollHeight, 120) + 'px';
+  _editIdx = idx;
+  saveCurrentDraft(input.value);
+}
+
+export function regenMessage(idx) {
+  const conv = getCurrentConv();
+  if (!conv || idx < 0 || idx >= conv.messages.length) return;
+  if (state.streaming) return;
+  const msg = conv.messages[idx];
+  if (msg.role !== 'assistant') return;
+  let userIdx = idx - 1;
+  while (userIdx >= 0 && conv.messages[userIdx].role !== 'user') userIdx--;
+  if (userIdx < 0) return;
+  const userMsg = conv.messages[userIdx];
+  const userText = stripStatusBlock(userMsg.content).clean.replace(/^\(OOC: /, '').replace(/\)$/, '');
+  conv.messages = conv.messages.slice(0, userIdx);
+  const input = $('#messageInput');
+  input.value = userText;
+  localStorage.removeItem('huanjing-draft');
+  _editIdx = userIdx;
+  _autoScroll = true;
+  renderMessages();
+  saveState();
+  sendMessage();
+}
+
+export function deleteMessage(idx) {
+  const conv = getCurrentConv();
+  if (!conv || idx < 0 || idx >= conv.messages.length) return;
+  conv.messages.splice(idx, 1);
+  saveState();
+  renderMessages();
+  toast('消息已删除');
+}
+
+export function copyMessage(idx) {
+  const conv = getCurrentConv();
+  if (!conv) return;
+  const text = stripStatusBlock(conv.messages[idx]?.content || '').clean;
+  navigator.clipboard.writeText(text);
+  toast('已复制');
 }
 
 function showTyping() {
@@ -219,7 +363,7 @@ function showTyping() {
     </div>
   `;
   container.appendChild(div);
-  container.scrollTop = container.scrollHeight;
+  scrollToBottom();
 }
 
 function hideTyping() {
@@ -227,6 +371,7 @@ function hideTyping() {
   if (el) el.remove();
 }
 
+let _lastRenderLen = 0;
 function updateStreamingMessage(text) {
   const container = $('#messages');
   let wrapper = container.querySelector('.streaming-msg');
@@ -244,9 +389,27 @@ function updateStreamingMessage(text) {
       </div>
     `;
     container.appendChild(wrapper);
+    _lastRenderLen = 0;
   }
   const content = wrapper.querySelector('.markdown-content');
-  content.innerHTML = renderMarkdown(text);
+  const { clean } = stripStatusBlock(text);
+  if (Math.abs(clean.length - _lastRenderLen) > 3 || clean.length < 50) {
+    content.innerHTML = renderMarkdown(clean);
+    _lastRenderLen = clean.length;
+  }
   content.classList.add('streaming-cursor');
-  container.scrollTop = container.scrollHeight;
+  scrollToBottom();
+}
+
+export function formatTime(ts) {
+  if (!ts) return '';
+  const d = new Date(ts);
+  const now = new Date();
+  const isToday = d.toDateString() === now.toDateString();
+  const h = d.getHours().toString().padStart(2, '0');
+  const m = d.getMinutes().toString().padStart(2, '0');
+  if (isToday) return `${h}:${m}`;
+  const mo = (d.getMonth() + 1).toString().padStart(2, '0');
+  const dd = d.getDate().toString().padStart(2, '0');
+  return `${mo}-${dd} ${h}:${m}`;
 }

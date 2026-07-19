@@ -3,11 +3,11 @@ import { state } from './state.js';
 import { loadState, saveState } from './persistence.js';
 import { applyTheme, cycleTheme } from './theme.js';
 import { toast } from './toast.js';
-import { createConv, renderConvList, getCurrentConv } from './conversations.js';
+import { createConv, renderConvList, getCurrentConv, saveCurrentDraft } from './conversations.js';
 import { renderCharGrid, openCharEditor, saveChar, deleteChar, updateCharDisplay } from './characters.js';
 import { renderWorldBook, openWbEditor, saveWbEntry, deleteWbEntry } from './worldbook.js';
 import { renderStatus } from './status.js';
-import { sendMessage } from './chat.js';
+import { sendMessage, setupScrollHandler, cancelEdit } from './chat.js';
 import { summarizeConversation } from './summary.js';
 import { buildSystemPrompt } from './prompt.js';
 import { openModal, closeModal } from './modals.js';
@@ -25,6 +25,14 @@ export async function init() {
   applyTheme(state.settings.theme);
   renderAll();
   initMemory();
+  setupScrollHandler();
+
+  const savedDraft = localStorage.getItem('huanjing-draft');
+  if (savedDraft) {
+    $('#messageInput').value = savedDraft;
+    $('#messageInput').style.height = 'auto';
+    $('#messageInput').style.height = Math.min($('#messageInput').scrollHeight, 120) + 'px';
+  }
 
   // Sidebar toggle
   $('#sidebarToggle').addEventListener('click', () => $('#sidebar').classList.toggle('collapsed'));
@@ -56,15 +64,17 @@ export async function init() {
   // Chat form
   $('#chatForm').addEventListener('submit', e => { e.preventDefault(); sendMessage(); });
 
-  // Textarea auto-resize
-  $('#messageInput').addEventListener('input', function () {
+  // Textarea auto-resize + draft save
+  const messageInput = $('#messageInput');
+  messageInput.addEventListener('input', function () {
     this.style.height = 'auto';
     this.style.height = Math.min(this.scrollHeight, 120) + 'px';
+    saveCurrentDraft(this.value);
   });
 
   // Enter to send (Shift+Enter for newline)
-  $('#messageInput').addEventListener('keydown', e => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+  messageInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
       sendMessage();
     }
@@ -125,11 +135,17 @@ export async function init() {
     const p = PROVIDERS[provider];
     if ($('#setApiBaseRow')) $('#setApiBaseRow').style.display = provider === 'custom' ? '' : 'none';
     if ($('#modelHint')) $('#modelHint').textContent = p?.hint || '';
-    if ($('#setApiKey')) $('#setApiKey').placeholder = provider === 'ollama' ? '无需 API Key' : 'sk-...';
+    if ($('#setApiKey')) {
+      $('#setApiKey').placeholder = provider === 'ollama' ? '无需 API Key' : 'sk-...';
+      if (provider === 'ollama') $('#setApiKey').value = '';
+    }
     if ($('#modelListGroup')) $('#modelListGroup').style.display = 'none';
     if ($('#modelList')) $('#modelList').innerHTML = '';
     if (p?.baseUrl && provider !== 'custom') {
       $('#setApiBase').value = p.baseUrl;
+    }
+    if (p?.models && p.models.length) {
+      $('#setModel').value = p.models[0];
     }
   });
 
@@ -150,16 +166,17 @@ export async function init() {
       let models = [];
       if (p.modelsUrl) {
         const baseUrl = provider === 'custom' ? $('#setApiBase').value.trim() : p.baseUrl;
+        if (!baseUrl) throw new Error('请先填写 API 地址');
         const headers = {};
         if (apiKey) headers['Authorization'] = `Bearer ${apiKey}`;
-        const resp = await fetch(baseUrl + p.modelsUrl, { headers });
+        const resp = await fetch(baseUrl.replace(/\/$/, '') + p.modelsUrl, { headers });
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
         const data = await resp.json();
         models = (data.data || data.models || []).map(m => m.id || m.name).filter(Boolean).sort();
       }
       if (!models.length && p.models) models = p.models;
       if (!models.length) throw new Error('未找到可用模型');
-      renderModelList(models, state.settings.model);
+      renderModelList(models, $('#setModel').value || state.settings.model);
       toast(`已获取 ${models.length} 个模型`);
     } catch (err) {
       toast('获取失败: ' + err.message, 'error');
@@ -181,7 +198,7 @@ export async function init() {
     state.settings.provider = provider;
     state.settings.apiKey = $('#setApiKey').value.trim();
     state.settings.apiBase = provider === 'custom' ? ($('#setApiBase').value.trim() || '') : (p?.baseUrl || '');
-    state.settings.model = $('#setModel').value.trim() || 'gpt-4o';
+    state.settings.model = $('#setModel').value.trim() || (p?.models?.[0] || 'gpt-4o');
     state.settings.temperature = parseFloat($('#setTemp').value) || 0.9;
     state.settings.maxTokens = parseInt($('#setMaxTokens').value) || 2048;
     state.settings.topP = parseFloat($('#setTopP').value) || 0.95;
@@ -213,9 +230,10 @@ export async function init() {
     if (!conv) return;
     if (!confirm('确定清空当前对话？')) return;
     conv.messages = [];
+    conv.summary = '';
     if (conv.charId) {
       const char = state.characters.find(c => c.id === conv.charId);
-      if (char?.greeting) conv.messages.push({ role: 'assistant', content: char.greeting, name: char.name });
+      if (char?.greeting) conv.messages.push({ role: 'assistant', content: char.greeting, name: char.name, timestamp: Date.now() });
     }
     saveState();
     renderMessages();
@@ -257,7 +275,7 @@ export async function init() {
   // Close modals on overlay click
   $$('.modal-overlay').forEach(overlay => {
     overlay.addEventListener('click', e => {
-      if (e.target === overlay) overlay.classList.remove('show');
+      if (e.target === overlay) closeModal(overlay.id);
     });
   });
   $('#worldBookModal').addEventListener('click', e => {
@@ -300,23 +318,11 @@ export async function init() {
     toast('已复制系统提示词');
   });
 
-  // Empty state buttons
-  $('#emptySelectCharBtn')?.addEventListener('click', () => { renderCharGrid(); openModal('charSelectModal'); });
-  $('#emptyCreateCharBtn')?.addEventListener('click', () => openCharEditor());
-  $('#emptySettingsBtn')?.addEventListener('click', () => $('#settingsBtn').click());
-
   // Scroll to top button
-  const messagesContainer = $('#messages');
   const scrollTopBtn = $('#scrollTopBtn');
-  if (messagesContainer && scrollTopBtn) {
-    messagesContainer.addEventListener('scroll', () => {
-      if (messagesContainer.scrollTop > 300) {
-        scrollTopBtn.classList.add('show');
-      } else {
-        scrollTopBtn.classList.remove('show');
-      }
-    });
+  if (scrollTopBtn) {
     scrollTopBtn.addEventListener('click', () => {
+      const messagesContainer = $('#messages');
       messagesContainer.scrollTo({ top: 0, behavior: 'smooth' });
     });
   }
@@ -327,9 +333,11 @@ export async function init() {
   // Keyboard shortcuts
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') {
-      $$('.modal-overlay.show').forEach(m => m.classList.remove('show'));
+      if (cancelEdit()) return;
+      $$('.modal-overlay.show').forEach(m => closeModal(m.id));
       closeModal('worldBookModal');
       closeModal('promptPreviewModal');
+      $('#memoryPanel')?.classList.remove('open');
     }
     if ((e.ctrlKey || e.metaKey) && e.key === 'n') {
       e.preventDefault();
@@ -351,6 +359,24 @@ export async function init() {
     }
   });
 
+  // Mobile viewport fix for keyboard
+  if (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+    messageInput.addEventListener('focus', () => {
+      setTimeout(() => {
+        messageInput.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 300);
+    });
+  }
+
+  // Warn if no API key configured (except ollama)
+  if (!state.settings.apiKey && state.settings.provider !== 'ollama') {
+    setTimeout(() => {
+      if (!state.settings.apiKey) {
+        toast('提示：请在设置中配置 API Key 以开始聊天', 'info');
+      }
+    }, 1000);
+  }
+
   // Register Service Worker
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
@@ -362,9 +388,9 @@ function initVoiceInput() {
   if (!voiceBtn) return;
 
   const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SpeechRecognition) return; // Not supported, button stays hidden
+  if (!SpeechRecognition) return;
 
-  voiceBtn.style.display = ''; // Show button
+  voiceBtn.style.display = '';
 
   const recognition = new SpeechRecognition();
   recognition.continuous = false;
@@ -396,6 +422,7 @@ function initVoiceInput() {
     input.value = transcript;
     input.style.height = 'auto';
     input.style.height = Math.min(input.scrollHeight, 120) + 'px';
+    localStorage.setItem('huanjing-draft', transcript);
   };
 
   recognition.onend = () => {
